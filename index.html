@@ -140,8 +140,33 @@ tr.flash td{animation:fl 2.2s}
   .pa .sign div{flex:1;border-top:1px solid #000;padding-top:6px;text-align:center;font-size:10.5pt}
   .pa .r{text-align:right}
   .pa .pfoot td{font-weight:700;background:#f1f3f9}
+  .tk{page:ticket;width:100%;font-family:'Courier New',Courier,monospace;color:#000;font-size:9pt;line-height:1.3}
+  .tk .tc{text-align:center}
+  .tk .tn{font-size:12pt;font-weight:700}
+  .tk .tb{font-weight:700;font-size:11pt}
+  .tk hr{border:0;border-top:1px dashed #000;margin:5px 0}
+  .tk .tl{display:flex;justify-content:space-between;gap:6px}
+  .tk .ti{margin:3px 0;break-inside:avoid}
 }
 .toast{position:fixed;right:22px;bottom:22px;background:#14213d;color:#fff;padding:10px 16px;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:50}
+
+/* ---- Rubrique Ventes ---- */
+.pos{display:grid;grid-template-columns:minmax(260px,1fr) minmax(320px,1.2fr);gap:14px;margin-bottom:18px}
+.pos .panel{margin-bottom:0}
+.picklist{max-height:300px;overflow:auto;margin-top:10px}
+.pickrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer;border-bottom:1px solid #eef1f8}
+.pickrow:hover{background:#f3f6ff}
+.pickrow.off{opacity:.45;cursor:not-allowed}
+.tot{display:flex;justify-content:space-between;align-items:baseline;font-size:22px;font-weight:700;margin:12px 0 6px}
+.chg{font-size:15px;font-weight:700;color:#1b6b2b;margin-bottom:6px}
+.chg.bad{color:#b42318}
+.bigbtn{width:100%;padding:13px;font-size:16px;font-weight:600;margin-top:8px}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.fgrid .full{grid-column:1/-1}
+.banner{background:#fff3bf;color:#7a5b00;border-radius:10px;padding:10px 14px;margin-bottom:14px}
+.cancelled-row td{color:#98a1b8;text-decoration:line-through}
+.cancelled-row td:last-child,.cancelled-row td .badge{text-decoration:none}
+@media (max-width: 860px){.pos{grid-template-columns:1fr}}
 
 /* ---- Adaptations pour le navigateur (téléphone / tablette) ---- */
 @media (max-width: 860px){
@@ -161,7 +186,12 @@ tr.flash td{animation:fl 2.2s}
   // ===== CONFIGURATION SUPABASE (clé publique : l'accès aux données exige une connexion) =====
   window.APP_CONFIG = {
     SUPABASE_URL: "https://fmrxtkadcvagftikilya.supabase.co",
-    SUPABASE_KEY: "sb_publishable_yqn0wtcSXlrjVBQFSt0LpA_8ZEbmm9X"
+    SUPABASE_KEY: "sb_publishable_yqn0wtcSXlrjVBQFSt0LpA_8ZEbmm9X",
+    // ----- Ticket de caisse (rubrique Ventes) -----
+    COMPANY_NAME: "",            // nom de la société, imprimé en haut du ticket (laisser vide pour ne rien afficher)
+    CURRENCY: "Ar",              // devise affichée sur le ticket (laisser "" pour aucune)
+    TICKET_WIDTH_MM: 80,         // largeur du papier : 80 (standard) ou 58 (petit rouleau)
+    TICKET_FOOTER: "Merci de votre visite !"
   };
 </script>
 
@@ -274,8 +304,10 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
   var supabase = (0, import_supabase_js.createClient)(url ?? "http://localhost:54321", key ?? "not-configured", {
     auth: { persistSession: true, autoRefreshToken: true }
   });
-  var emptyData = () => ({ stores: [], products: [], deposits: [], movements: [], expenses: [] });
-  var ORDER = ["stores", "products", "stock", "deposits", "expenses", "movements", "movement_lines"];
+  var emptyData = () => ({ stores: [], products: [], deposits: [], movements: [], expenses: [], sales: [] });
+  var ORDER = ["stores", "products", "stock", "deposits", "expenses", "movements", "movement_lines", "sales", "sale_lines"];
+  var OPTIONAL = new Set(["sales", "sale_lines"]);
+  var salesReady = true;
   var KEYS = {
     stores: ["id"],
     products: ["id"],
@@ -283,7 +315,9 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     deposits: ["id"],
     expenses: ["id"],
     movements: ["id"],
-    movement_lines: ["movement_id", "product_id"]
+    movement_lines: ["movement_id", "product_id"],
+    sales: ["id"],
+    sale_lines: ["sale_id", "product_id"]
   };
   var MAIN_ID = "main";
   var str = (v) => typeof v === "string" ? v : v == null ? "" : String(v);
@@ -299,7 +333,9 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     deposits: [],
     expenses: [],
     movements: [],
-    movement_lines: []
+    movement_lines: [],
+    sales: [],
+    sale_lines: []
   });
   function toTables(d) {
     const storeIds = new Set(d.stores.map((s) => s.id));
@@ -353,6 +389,33 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
           product_id: l.productId,
           position: i,
           qty: Math.max(0, Math.floor(l.qty)),
+          ref: l.ref ?? null,
+          name: l.name ?? null,
+          price: l.price ?? null
+        })
+      );
+    }
+    for (const x of d.sales ?? []) {
+      if (!storeIds.has(x.storeId)) continue;
+      t.sales.push({
+        id: x.id,
+        no: x.no,
+        store_id: x.storeId,
+        date: x.date,
+        time: x.time,
+        status: x.status === "cancelled" ? "cancelled" : "valid",
+        cashier: x.cashier,
+        customer: x.customer,
+        note: x.note,
+        total: x.total,
+        received: x.received
+      });
+      x.lines.forEach(
+        (l, i) => t.sale_lines.push({
+          sale_id: x.id,
+          product_id: l.productId,
+          position: i,
+          qty: Math.max(1, Math.floor(l.qty)),
           ref: l.ref ?? null,
           name: l.name ?? null,
           price: l.price ?? null
@@ -414,7 +477,26 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       to: str(r.received_by),
       note: str(r.note)
     }));
-    return { stores, products, deposits, expenses, movements };
+    const slines = /* @__PURE__ */ new Map();
+    for (const r of [...t.sale_lines].sort((a, b) => num(a.position) - num(b.position))) {
+      const k = str(r.sale_id);
+      slines.set(k, [...slines.get(k) ?? [], { productId: str(r.product_id), qty: num(r.qty), ref: str(r.ref), name: str(r.name), price: numOrNull(r.price) }]);
+    }
+    const sales = t.sales.map((r) => ({
+      id: str(r.id),
+      no: str(r.no),
+      storeId: str(r.store_id),
+      date: str(r.date),
+      time: str(r.time),
+      status: r.status === "cancelled" ? "cancelled" : "valid",
+      cashier: str(r.cashier),
+      customer: str(r.customer),
+      note: str(r.note),
+      total: num(r.total),
+      received: num(r.received),
+      lines: slines.get(str(r.id)) ?? []
+    }));
+    return { stores, products, deposits, expenses, movements, sales };
   }
   var keyOf = (t, r) => KEYS[t].map((k) => String(r[k])).join("");
   function diffTables(from, to) {
@@ -470,8 +552,9 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
   }
   async function pushChanges(from, to) {
     const { up, del } = diffTables(toTables(from), toTables(to));
-    for (const t of [...ORDER].reverse()) await removeRows(t, del[t]);
-    for (const t of ORDER) await upsertRows(t, up[t]);
+    const tables = ORDER.filter((t) => salesReady || !OPTIONAL.has(t));
+    for (const t of [...tables].reverse()) await removeRows(t, del[t]);
+    for (const t of tables) await upsertRows(t, up[t]);
   }
   async function fetchAll(t) {
     const out = [];
@@ -488,7 +571,21 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
   }
   async function loadRemote() {
     const t = emptyTables();
-    for (const name of ORDER) t[name] = await fetchAll(name);
+    salesReady = true;
+    for (const name of ORDER) {
+      if (!OPTIONAL.has(name)) {
+        t[name] = await fetchAll(name);
+        continue;
+      }
+      try {
+        t[name] = await fetchAll(name);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (!/Could not find the table|does not exist|schema cache/i.test(msg)) throw e;
+        salesReady = false;
+        t[name] = [];
+      }
+    }
     return fromTables(t);
   }
 
@@ -602,14 +699,15 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       price,
       qty: { [stores[0].id]: a, [stores[1].id]: l, [stores[2].id]: v }
     }));
-    return { stores, products, deposits: [], movements: [], expenses: [] };
+    return { stores, products, deposits: [], movements: [], expenses: [], sales: [] };
   }
   function normalize(d) {
     return {
       ...d,
       deposits: Array.isArray(d.deposits) ? d.deposits : [],
       movements: Array.isArray(d.movements) ? d.movements : [],
-      expenses: Array.isArray(d.expenses) ? d.expenses : []
+      expenses: Array.isArray(d.expenses) ? d.expenses : [],
+      sales: Array.isArray(d.sales) ? d.sales : []
     };
   }
   function isData(d) {
@@ -785,6 +883,341 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       sign: [`Remis par${m.by ? " : " + m.by : ""} (${src})`, `Re\xE7u par${m.to ? " : " + m.to : ""} (${dest})`]
     };
   }
+  var el = (type, props, ...kids) => (0, import_jsx_runtime.jsx)(type, { ...props || {}, children: kids.length === 1 ? kids[0] : kids }, props ? props.key : void 0);
+  var F = import_jsx_runtime.Fragment;
+  var { useState: useS, useMemo: useM } = import_react;
+  var CFG = window.APP_CONFIG || {};
+  var CURRENCY = CFG.CURRENCY ?? "";
+  var CASHIER_KEY = "fiche-inventaire-cashier";
+  var TICKET_KEY = "fiche-inventaire-ticket-mm";
+  var ticketMm = () => {
+    try {
+      const v = Number(localStorage.getItem(TICKET_KEY));
+      if (v === 58 || v === 80) return v;
+    } catch {
+    }
+    return Number(CFG.TICKET_WIDTH_MM) === 58 ? 58 : 80;
+  };
+  var saleQty = (x) => x.lines.reduce((a, l) => a + l.qty, 0);
+  function nextSaleNo(d, storeId, date) {
+    const base = `VT-${date.slice(0, 4)}-`;
+    const max = d.sales.reduce(
+      (a, x) => x.storeId === storeId && x.no.startsWith(base) ? Math.max(a, Number(x.no.slice(base.length)) || 0) : a,
+      0
+    );
+    return base + String(max + 1).padStart(4, "0");
+  }
+  function cashInfo(d, sid) {
+    const all = d.sales.filter((x) => x.storeId === sid);
+    if (all.length === 0) return { sold: 0, paid: 0, ignored: 0, balance: 0, since: "", count: 0 };
+    const since = all.reduce((m, x) => x.date < m ? x.date : m, all[0].date);
+    const valid = all.filter((x) => x.status === "valid");
+    const sold = valid.reduce((a, x) => a + x.total, 0);
+    let paid = 0;
+    let ignored = 0;
+    for (const x of d.deposits) {
+      if (x.storeId !== sid) continue;
+      if (x.date >= since) paid += x.amount;
+      else ignored += x.amount;
+    }
+    return { sold, paid, ignored, balance: Math.round((sold - paid) * 100) / 100, since, count: valid.length };
+  }
+  function salePrint(x, store, copy) {
+    return {
+      ticket: true,
+      company: CFG.COMPANY_NAME || "",
+      currency: CURRENCY,
+      width: ticketMm(),
+      footer: CFG.TICKET_FOOTER ?? "",
+      store: store?.name ?? "",
+      no: x.no,
+      date: x.date,
+      time: x.time,
+      cashier: x.cashier,
+      customer: x.customer,
+      lines: x.lines.filter((l) => l.qty > 0).map((l) => ({ label: l.name || l.ref, qty: l.qty, price: l.price ?? 0, total: l.qty * (l.price ?? 0) })),
+      total: x.total,
+      received: x.received,
+      change: Math.max(0, Math.round((x.received - x.total) * 100) / 100),
+      cancelled: x.status === "cancelled",
+      copy: !!copy
+    };
+  }
+  function salesCsv(data, list) {
+    const esc = (v) => {
+      const t = String(v);
+      return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const name = (id) => data.stores.find((z) => z.id === id)?.name ?? "";
+    const lines = [["N°", "Date", "Heure", "Point de vente", "Caissière", "Client", "Statut", "Articles", "Total", "Reçu"].map(esc).join(";")];
+    for (const x of list) {
+      lines.push([
+        x.no,
+        fmtDate(x.date),
+        x.time,
+        name(x.storeId),
+        x.cashier,
+        x.customer,
+        x.status === "valid" ? "Validée" : "Annulée",
+        x.lines.map((l) => `${l.ref} x${l.qty}`).join(" | "),
+        x.total,
+        x.received
+      ].map(esc).join(";"));
+    }
+    return "\uFEFF" + lines.join("\r\n");
+  }
+  function TicketArea({ job }) {
+    const cur = job.currency ? " " + job.currency : "";
+    const height = 95 + job.lines.length * 13;
+    const status = job.cancelled ? "VENTE ANNULÉE" : job.copy ? "DUPLICATA" : "";
+    return el(
+      F,
+      null,
+      el("style", null, `@page ticket{size:${job.width}mm ${height}mm;margin:3mm}`),
+      el(
+        "div",
+        { className: "pa tk" },
+        job.company ? el("div", { className: "tc tn" }, job.company) : null,
+        el("div", { className: "tc tn" }, job.store),
+        el("div", { className: "tc" }, "TICKET DE CAISSE"),
+        status ? el("div", { className: "tc tb" }, status) : null,
+        el("hr"),
+        el("div", null, `N° ${job.no}`),
+        el("div", null, `Date : ${fmtDate(job.date)} ${job.time}`),
+        job.cashier ? el("div", null, `Caissière : ${job.cashier}`) : null,
+        job.customer ? el("div", null, `Client : ${job.customer}`) : null,
+        el("hr"),
+        job.lines.map((l, i) => el(
+          "div",
+          { className: "ti", key: i },
+          el("div", null, l.label),
+          el("div", { className: "tl" }, el("span", null, `${fmt(l.qty)} x ${fmt(l.price)}`), el("span", null, fmt(l.total)))
+        )),
+        el("hr"),
+        el("div", { className: "tl tb" }, el("span", null, "TOTAL"), el("span", null, fmt(job.total) + cur)),
+        el("div", { className: "tl" }, el("span", null, "Reçu"), el("span", null, fmt(job.received) + cur)),
+        el("div", { className: "tl" }, el("span", null, "Monnaie rendue"), el("span", null, fmt(job.change) + cur)),
+        el("hr"),
+        job.footer ? el("div", { className: "tc" }, job.footer) : null
+      )
+    );
+  }
+  function Sales(props) {
+    const { store, data, cash, enabled, onSell, onCancel, onPrint } = props;
+    const [q, setQ] = useS("");
+    const [cart, setCart] = useS([]);
+    const [cashier, setCashier] = useS(() => {
+      try {
+        return localStorage.getItem(CASHIER_KEY) ?? "";
+      } catch {
+        return "";
+      }
+    });
+    const [customer, setCustomer] = useS("");
+    const [received, setReceived] = useS("");
+    const [err, setErr] = useS("");
+    const [range, setRange] = useS({ from: today(), to: today() });
+    const [mm, setMm] = useS(ticketMm());
+    const needle = q.trim().toLowerCase();
+    const byId = useM(() => new Map(data.products.map((p) => [p.id, p])), [data.products]);
+    const inCart = (id) => cart.find((c) => c.productId === id)?.qty ?? 0;
+    const avail = (p) => qtyIn(p, store.id) - inCart(p.id);
+    const found = useM(
+      () => sortProducts(
+        data.products.filter(
+          (p) => qtyIn(p, store.id) > 0 && (!needle || p.ref.toLowerCase().includes(needle) || p.name.toLowerCase().includes(needle))
+        ),
+        "asc"
+      ),
+      [data.products, store.id, needle]
+    );
+    const add = (p) => {
+      if (p.price === null) {
+        setErr(`« ${p.ref} » n’a pas de prix : renseignez-le dans le Récapitulatif.`);
+        return;
+      }
+      if (avail(p) <= 0) {
+        setErr(`Plus de stock disponible pour « ${p.ref} ».`);
+        return;
+      }
+      setErr("");
+      setCart((c) => c.some((x) => x.productId === p.id) ? c.map((x) => x.productId === p.id ? { ...x, qty: x.qty + 1 } : x) : [...c, { productId: p.id, qty: 1 }]);
+    };
+    const setLineQty = (p, n) => {
+      const max = qtyIn(p, store.id);
+      const v = Math.min(n, max);
+      setErr(n > max ? `Stock disponible pour « ${p.ref} » : ${max}` : "");
+      setCart((c) => v <= 0 ? c.filter((x) => x.productId !== p.id) : c.map((x) => x.productId === p.id ? { ...x, qty: v } : x));
+    };
+    const onEnterQ = (e) => {
+      if (e.key !== "Enter" || !needle) return;
+      const exact = found.find((p) => p.ref.toLowerCase() === needle);
+      const p = exact ?? found[0];
+      if (p) {
+        add(p);
+        setQ("");
+      }
+    };
+    const rows = cart.map((c) => ({ c, p: byId.get(c.productId) })).filter((x) => x.p);
+    const total = Math.round(rows.reduce((a, { c, p }) => a + c.qty * (p.price ?? 0), 0) * 100) / 100;
+    const rec = received.trim() === "" ? total : parsePrice(received);
+    const diff = rec === void 0 || rec === null ? null : Math.round((rec - total) * 100) / 100;
+    const submit = () => {
+      const r = onSell(store.id, { lines: cart, cashier, customer, received });
+      if (r.error) {
+        setErr(r.error);
+        return;
+      }
+      setCart([]);
+      setCustomer("");
+      setReceived("");
+      setErr("");
+      setQ("");
+      window.setTimeout(() => document.getElementById("pos-q")?.focus(), 80);
+    };
+    const mine = data.sales.filter((x) => x.storeId === store.id);
+    const list = mine.map((x, i) => ({ x, i })).filter(({ x }) => inRange(x.date, range)).sort((a, b) => a.x.date !== b.x.date ? a.x.date < b.x.date ? 1 : -1 : a.x.time !== b.x.time ? a.x.time < b.x.time ? 1 : -1 : b.i - a.i).map((z) => z.x);
+    const valid = list.filter((x) => x.status === "valid");
+    const periodTotal = valid.reduce((a, x) => a + x.total, 0);
+    const periodQty = valid.reduce((a, x) => a + saleQty(x), 0);
+    const todayTotal = mine.filter((x) => x.status === "valid" && x.date === today()).reduce((a, x) => a + x.total, 0);
+    const todayCount = mine.filter((x) => x.status === "valid" && x.date === today()).length;
+    const printPeriod = () => onPrint({
+      title: store.name,
+      subtitle: `Ventes — ${rangeLabel(range)} — Total ${fmt(periodTotal)}`,
+      head: ["N°", "Date", "Heure", "Caissière", "Articles", "Total"],
+      rows: [...valid].reverse().map((x) => [x.no, fmtDate(x.date), x.time, x.cashier, fmt(saleQty(x)), fmt(x.total)]),
+      right: [4, 5],
+      foot: ["TOTAL", "", "", "", fmt(periodQty), fmt(periodTotal)]
+    });
+    const cur = CURRENCY ? " " + CURRENCY : "";
+    return el(
+      F,
+      null,
+      !enabled ? el("div", { className: "banner" }, "Les tables de ventes n’existent pas encore dans la base Supabase : exécutez le script ventes.sql (SQL Editor de Supabase), puis cliquez sur « Actualiser depuis Supabase ». Les ventes sont désactivées en attendant.") : null,
+      el(
+        "div",
+        { className: "cards" },
+        el("div", { className: "card" }, el("div", { className: "l" }, "Caisse à verser"), el("div", { className: "n" + (cash.balance < 0 ? " neg" : "") }, fmt(cash.balance)), el("div", { className: "muted" }, cash.since ? `ventes ${fmt(cash.sold)} − versements ${fmt(cash.paid)}` : "aucune vente enregistrée")),
+        el("div", { className: "card" }, el("div", { className: "l" }, "Ventes du jour"), el("div", { className: "n" }, fmt(todayTotal)), el("div", { className: "muted" }, `${todayCount} ticket(s)`)),
+        el("div", { className: "card" }, el("div", { className: "l" }, "Ventes de la période"), el("div", { className: "n" }, fmt(periodTotal)), el("div", { className: "muted" }, rangeLabel(range))),
+        el("div", { className: "card" }, el("div", { className: "l" }, "Total des ventes"), el("div", { className: "n" }, fmt(cash.sold)), el("div", { className: "muted" }, `${cash.count} ticket(s) validé(s)`))
+      ),
+      cash.ignored > 0 ? el("div", { className: "muted", style: { marginBottom: "10px" } }, `Versements antérieurs à la première vente (non déduits de la caisse) : ${fmt(cash.ignored)}`) : null,
+      el(
+        "div",
+        { className: "pos" },
+        el(
+          "div",
+          { className: "panel" },
+          el("h3", null, "Choisir les articles"),
+          el("input", { id: "pos-q", className: "field", style: { width: "100%" }, placeholder: "Rechercher ou scanner une référence… (Entrée = ajouter)", value: q, onChange: (e) => setQ(e.target.value), onKeyDown: onEnterQ }),
+          el(
+            "div",
+            { className: "picklist" },
+            found.slice(0, 40).map((p) => el(
+              "div",
+              { key: p.id, className: "pickrow" + (p.price === null || avail(p) <= 0 ? " off" : ""), onClick: () => add(p) },
+              el("span", null, el("b", null, p.ref), " — ", p.name || "sans désignation"),
+              el("span", { className: "muted" }, (p.price === null ? "prix ?" : fmt(p.price)) + " · stock " + avail(p))
+            )),
+            found.length > 40 ? el("div", { className: "muted", style: { padding: "8px" } }, `${found.length} résultats : affinez la recherche.`) : null,
+            found.length === 0 ? el("div", { className: "muted", style: { padding: "8px" } }, "Aucun article en stock ici pour cette recherche.") : null
+          )
+        ),
+        el(
+          "div",
+          { className: "panel" },
+          el("h3", null, "Vente en cours"),
+          rows.length === 0 ? el("div", { className: "muted" }, "Panier vide : cliquez sur un article à gauche.") : el(
+            "table",
+            { className: "mini" },
+            el("tbody", null, rows.map(({ c, p }) => el(
+              "tr",
+              { key: p.id },
+              el("td", null, el("b", null, p.ref), el("div", { className: "muted" }, p.name)),
+              el("td", { className: "r" }, fmt(p.price ?? 0)),
+              el("td", { className: "r" }, el(QtyInput, { value: c.qty, onChange: (n) => setLineQty(p, n) })),
+              el("td", { className: "r" }, el("b", null, fmt(c.qty * (p.price ?? 0)))),
+              el("td", null, el("button", { className: "x", title: "Retirer", onClick: () => setLineQty(p, 0) }, "✕"))
+            )))
+          ),
+          el("div", { className: "tot" }, el("span", null, "TOTAL"), el("span", null, fmt(total) + cur)),
+          el(
+            "div",
+            { className: "fgrid" },
+            el("input", { className: "field", placeholder: "Caissière", value: cashier, onChange: (e) => {
+              setCashier(e.target.value);
+              try {
+                localStorage.setItem(CASHIER_KEY, e.target.value);
+              } catch {
+              }
+            } }),
+            el("input", { className: "field", placeholder: "Client (facultatif)", value: customer, onChange: (e) => setCustomer(e.target.value) }),
+            el("input", { id: "pos-rec", className: "field full", placeholder: "Montant reçu du client (vide = montant exact)", value: received, onChange: (e) => setReceived(e.target.value), onKeyDown: (e) => {
+              if (e.key === "Enter") submit();
+            } })
+          ),
+          rows.length > 0 && diff !== null ? el("div", { className: "chg" + (diff < 0 ? " bad" : "") }, diff < 0 ? `Il manque ${fmt(-diff)}${cur}` : `Monnaie à rendre : ${fmt(diff)}${cur}`) : null,
+          err ? el("div", { className: "err" }, err) : null,
+          el("button", { className: "btn bigbtn", disabled: rows.length === 0 || !enabled, onClick: submit }, "Valider la vente et imprimer le ticket")
+        )
+      ),
+      el(
+        "div",
+        { className: "toolbar" },
+        el(RangePicker, { value: range, onChange: setRange }),
+        el("span", { className: "muted" }, `${list.length} ticket(s)`),
+        el("span", { style: { flex: 1 } }),
+        el("select", { className: "field", value: String(mm), title: "Largeur du papier du ticket", onChange: (e) => {
+          const v = Number(e.target.value);
+          setMm(v);
+          try {
+            localStorage.setItem(TICKET_KEY, String(v));
+          } catch {
+          }
+        } }, el("option", { value: "80" }, "Ticket 80 mm"), el("option", { value: "58" }, "Ticket 58 mm")),
+        el("button", { className: "btn ghost", disabled: list.length === 0, onClick: () => download(`ventes-${store.name}.csv`, salesCsv(data, list), "text/csv;charset=utf-8") }, "Exporter (CSV)"),
+        el("button", { className: "btn", disabled: valid.length === 0, onClick: printPeriod }, "Imprimer les ventes")
+      ),
+      el(
+        "div",
+        { className: "tablewrap" },
+        el(
+          "table",
+          { className: "grid" },
+          el("thead", null, el("tr", null, el("th", { className: "l" }, "N°"), el("th", { className: "l" }, "Date"), el("th", null, "Articles"), el("th", null, "Total"), el("th", { className: "l" }, "Caissière"), el("th", { className: "l" }, "Client"), el("th", { className: "l" }, "Statut"), el("th", null))),
+          el(
+            "tbody",
+            null,
+            list.map((x) => el(
+              "tr",
+              { key: x.id, className: x.status === "cancelled" ? "cancelled-row" : "" },
+              el("td", { className: "l" }, x.no),
+              el("td", { className: "l" }, `${fmtDate(x.date)} ${x.time}`),
+              el("td", null, fmt(saleQty(x))),
+              el("td", null, el("b", null, fmt(x.total))),
+              el("td", { className: "l" }, x.cashier),
+              el("td", { className: "l" }, x.customer),
+              el("td", { className: "l" }, el("span", { className: "badge " + (x.status === "valid" ? "valid" : "cancelled") }, x.status === "valid" ? "Validée" : "Annulée")),
+              el(
+                "td",
+                null,
+                el("button", { className: "btn ghost", style: { padding: "4px 10px" }, onClick: () => onPrint(salePrint(x, store, true)) }, "Ticket"),
+                " ",
+                x.status === "valid" ? el("button", { className: "btn danger", style: { padding: "4px 10px" }, onClick: () => {
+                  const e = onCancel(x.id);
+                  if (e) setErr(e);
+                } }, "Annuler") : null
+              )
+            )),
+            list.length === 0 ? el("tr", null, el("td", { colSpan: 8, className: "empty" }, "Aucune vente sur la période.")) : null
+          ),
+          el("tfoot", null, el("tr", null, el("td", { className: "l", colSpan: 2 }, hasRange(range) ? "TOTAL DE LA PÉRIODE" : "TOTAL"), el("td", null, fmt(periodQty)), el("td", null, fmt(periodTotal)), el("td", { colSpan: 4 })))
+        )
+      )
+    );
+  }
   function TextCell(props) {
     const { value, onCommit, className, placeholder, type } = props;
     const [draft, setDraft] = (0, import_react.useState)(value);
@@ -859,7 +1292,9 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "card", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "l", children: "Points de vente" }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "n", children: data.stores.length })
-        ] })
+        ] }),
+        el("div", { className: "card" }, el("div", { className: "l" }, "Ventes du jour"), el("div", { className: "n" }, fmt(stats.soldToday))),
+        el("div", { className: "card" }, el("div", { className: "l" }, "Caisses à verser"), el("div", { className: "n" + (stats.cashTotal < 0 ? " neg" : "") }, fmt(stats.cashTotal)))
       ] }),
       stats.noPrice > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "panel warn", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: stats.noPrice }),
@@ -885,6 +1320,23 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
           stats.paid === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "muted", children: "Aucun versement enregistr\xE9 pour l\u2019instant." })
         ] })
       ] }),
+      el(
+        "div",
+        { className: "panel" },
+        el("h3", null, "Caisse par point de vente (ventes − versements)"),
+        el(
+          "div",
+          { className: "bars" },
+          [...data.stores].filter((z) => stats.perStore[z.id].sold > 0 || stats.perStore[z.id].cash !== 0).sort((a, b) => stats.perStore[b.id].cash - stats.perStore[a.id].cash).map((z) => el(
+            "div",
+            { className: "brow", key: z.id, onClick: () => onOpen(z.id) },
+            el("span", null, z.name),
+            el("div", { className: "bar" }, el("i", { style: { width: `${Math.max(0, stats.perStore[z.id].cash) / Math.max(1, ...data.stores.map((y) => stats.perStore[y.id].cash)) * 100}%` } })),
+            el("b", { className: stats.perStore[z.id].cash < 0 ? "neg" : "" }, fmt(stats.perStore[z.id].cash))
+          )),
+          data.sales.length === 0 ? el("span", { className: "muted" }, "Aucune vente enregistrée pour l’instant.") : null
+        )
+      ),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "panel", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", { children: "10 produits qui valent le plus" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("table", { className: "mini", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: top.map(({ p, v }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
@@ -1012,6 +1464,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     ] });
   }
   function PrintArea({ job }) {
+    if (job.ticket) return el(TicketArea, { job });
     const cls = (i) => job.right.includes(i) ? "r" : "";
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "pa", children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", { children: [
@@ -1338,7 +1791,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     ] });
   }
   function Deposits(props) {
-    const { store, deposits, onAdd, onPatch, onDelete, onPrint } = props;
+    const { store, deposits, onAdd, onPatch, onDelete, onPrint, cash } = props;
     const [date, setDate] = (0, import_react.useState)(today());
     const [amount, setAmount] = (0, import_react.useState)("");
     const [by, setBy] = (0, import_react.useState)("");
@@ -1352,6 +1805,8 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     const shownTotal = list.reduce((a, d) => a + d.amount, 0);
     const last = all[0];
     const submit = () => {
+      const n = parsePrice(amount);
+      if (cash && cash.since && n && n > 0 && date >= cash.since && n > cash.balance && !window.confirm(`Ce versement (${fmt(n)}) dépasse la caisse actuelle (${fmt(Math.max(0, cash.balance))}). Continuer quand même ?`)) return;
       const e = onAdd(store.id, { date, amount, by, to, note });
       if (e) {
         setErr(e);
@@ -1373,6 +1828,14 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       right: [1],
       foot: ["TOTAL", fmt(shownTotal), "", "", ""]
     });
+    const cashPanel = cash && cash.since ? el(
+      "div",
+      { className: "panel add" },
+      el("b", null, "Caisse du point de vente"),
+      el("span", { className: cash.balance < 0 ? "neg" : "" }, `${fmt(cash.balance)} à verser`),
+      el("span", { className: "muted" }, `(ventes ${fmt(cash.sold)} − versements ${fmt(cash.paid)}, depuis le ${fmtDate(cash.since)})`),
+      cash.balance > 0 ? el("button", { className: "btn ghost", onClick: () => setAmount(String(cash.balance)) }, "Verser toute la caisse") : null
+    ) : null;
     const money = (id) => (v) => {
       const n = parsePrice(v);
       if (n === void 0 || n === null || n <= 0) return false;
@@ -1400,6 +1863,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "muted", children: rangeLabel(range) })
         ] })
       ] }),
+      cashPanel,
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "panel add", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: "Nouveau versement (esp\xE8ces)" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "field", type: "date", value: date, onChange: (e) => setDate(e.target.value) }),
@@ -1675,7 +2139,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     ] });
   }
   function StoreView(props) {
-    const { store, data, stat, setQty, onRename, onDelete, onAddDeposit, onPatchDeposit, onDeleteDeposit, onPrint, isMain, second } = props;
+    const { store, data, stat, setQty, onRename, onDelete, onAddDeposit, onPatchDeposit, onDeleteDeposit, onPrint, isMain, second, cash, salesOk, onSell, onCancelSale } = props;
     const [tab, setTab] = (0, import_react.useState)("stock");
     const [pinned, setPinned] = (0, import_react.useState)(/* @__PURE__ */ new Set());
     const [q, setQ] = (0, import_react.useState)("");
@@ -1711,10 +2175,17 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       }),
       right: [2, 3, 4]
     });
-    const tabs = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "tabs", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "tab" + (tab === "stock" ? " on" : ""), onClick: () => setTab("stock"), children: "Stock" }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "tab" + (tab === "deposits" ? " on" : ""), onClick: () => setTab("deposits"), children: isMain ? `Mouvements (${data.movements.length})` : `Versements (${data.deposits.filter((d) => d.storeId === store.id).length})` })
-    ] });
+    const nbSales = data.sales.filter((x) => x.storeId === store.id && x.status === "valid").length;
+    const tabs = el(
+      "div",
+      { className: "tabs" },
+      el("button", { className: "tab" + (tab === "stock" ? " on" : ""), onClick: () => setTab("stock") }, "Stock"),
+      !isMain ? el("button", { className: "tab" + (tab === "sales" ? " on" : ""), onClick: () => setTab("sales") }, `Ventes (${nbSales})`) : null,
+      el("button", { className: "tab" + (tab === "deposits" ? " on" : ""), onClick: () => setTab("deposits") }, isMain ? `Mouvements (${data.movements.length})` : `Versements (${data.deposits.filter((d) => d.storeId === store.id).length})`)
+    );
+    if (tab === "sales" && !isMain) {
+      return el(F, null, tabs, el(Sales, { store, data, cash, enabled: salesOk, onSell, onCancel: onCancelSale, onPrint }));
+    }
     if (tab === "deposits" && isMain) {
       return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
         tabs,
@@ -1729,6 +2200,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
           {
             store,
             deposits: data.deposits.filter((d) => d.storeId === store.id),
+            cash,
             onAdd: onAddDeposit,
             onPatch: onPatchDeposit,
             onDelete: onDeleteDeposit,
@@ -1846,6 +2318,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     const [newStore, setNewStore] = (0, import_react.useState)("");
     const [storeErr, setStoreErr] = (0, import_react.useState)("");
     const [job, setJob] = (0, import_react.useState)(null);
+    const [salesOk, setSalesOk] = (0, import_react.useState)(salesReady);
     const jobCount = (0, import_react.useRef)(0);
     (0, import_react.useEffect)(() => {
       try {
@@ -1927,6 +2400,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       try {
         const remote = await loadRemote();
         syncedRef.current = remote;
+        setSalesOk(salesReady);
         setData(remote);
         localStorage.removeItem(PENDING_KEY);
         setSync("ok");
@@ -1951,7 +2425,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     };
     const stats = (0, import_react.useMemo)(() => {
       const perStore = {};
-      data.stores.forEach((s) => perStore[s.id] = { qty: 0, value: 0, refs: 0, paid: 0 });
+      data.stores.forEach((s) => perStore[s.id] = { qty: 0, value: 0, refs: 0, paid: 0, cash: 0, sold: 0 });
       let value = 0;
       let qty = 0;
       let noPrice = 0;
@@ -1982,7 +2456,18 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
           paid += d.amount;
         }
       }
-      return { perStore, value, qty, noPrice, paid, main };
+      let cashTotal = 0;
+      let soldToday = 0;
+      for (const st of data.stores) {
+        const ci = cashInfo(data, st.id);
+        perStore[st.id].cash = ci.balance;
+        perStore[st.id].sold = ci.sold;
+        cashTotal += ci.balance;
+      }
+      for (const x of data.sales) {
+        if (x.status === "valid" && x.date === today() && perStore[x.storeId]) soldToday += x.total;
+      }
+      return { perStore, value, qty, noPrice, paid, main, cashTotal, soldToday };
     }, [data]);
     const setQty = (pid, sid, n) => setData((d) => ({
       ...d,
@@ -2102,6 +2587,72 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       return null;
     };
     const onDeleteMovement = (id) => setData((d) => ({ ...d, movements: d.movements.filter((m) => !(m.id === id && m.status === "draft")) }));
+    const onSell = (storeId, f) => {
+      const st = data.stores.find((x) => x.id === storeId);
+      if (!st) return { error: "Point de vente introuvable" };
+      if (!salesOk) return { error: "Les tables de ventes n’existent pas encore dans Supabase (script ventes.sql)." };
+      const lines = f.lines.filter((l) => l.qty > 0);
+      if (lines.length === 0) return { error: "Ajoutez au moins un article" };
+      const snap = [];
+      let total = 0;
+      for (const l of lines) {
+        const p = data.products.find((x) => x.id === l.productId);
+        if (!p) return { error: "Un article du panier n’existe plus dans la liste" };
+        if (p.price === null) return { error: `L’article « ${p.ref} » n’a pas de prix` };
+        const have = qtyIn(p, storeId);
+        if (l.qty > have) return { error: `Stock insuffisant pour « ${p.ref} » (disponible : ${have})` };
+        snap.push({ productId: p.id, qty: l.qty, ref: p.ref, name: p.name, price: p.price });
+        total += l.qty * p.price;
+      }
+      total = Math.round(total * 100) / 100;
+      const rec = f.received.trim() === "" ? total : parsePrice(f.received);
+      if (rec === void 0 || rec === null) return { error: "Montant reçu invalide" };
+      if (rec < total) return { error: `Montant reçu insuffisant : il manque ${fmt(total - rec)}` };
+      const now = /* @__PURE__ */ new Date();
+      const date = isoDate(now);
+      const sale = {
+        id: "v" + uid(),
+        no: nextSaleNo(data, storeId, date),
+        storeId,
+        date,
+        time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+        lines: snap,
+        total,
+        received: rec,
+        cashier: f.cashier.trim(),
+        customer: f.customer.trim(),
+        note: "",
+        status: "valid"
+      };
+      setData((d) => ({
+        ...d,
+        sales: [...d.sales, sale],
+        products: d.products.map((p) => {
+          const l = snap.find((x) => x.productId === p.id);
+          return l ? { ...p, qty: { ...p.qty, [storeId]: Math.max(0, qtyIn(p, storeId) - l.qty) } } : p;
+        })
+      }));
+      notify(`Vente ${sale.no} enregistrée`);
+      onPrint(salePrint(sale, st, false));
+      return { sale };
+    };
+    const onCancelSale = (id) => {
+      const x = data.sales.find((z) => z.id === id);
+      if (!x || x.status !== "valid") return "Cette vente ne peut pas être annulée";
+      const ci = cashInfo(data, x.storeId);
+      const warn = ci.balance - x.total < 0 ? "\n\nAttention : la caisse du point de vente deviendra négative (des versements ont déjà été faits)." : "";
+      if (!window.confirm(`Annuler la vente ${x.no} (${fmt(x.total)}) ? Les articles reviendront en stock et le montant sera retiré de la caisse.${warn}`)) return null;
+      setData((d) => ({
+        ...d,
+        sales: d.sales.map((z) => z.id === id ? { ...z, status: "cancelled" } : z),
+        products: d.products.map((p) => {
+          const l = x.lines.find((y) => y.productId === p.id);
+          return l ? { ...p, qty: { ...p.qty, [x.storeId]: qtyIn(p, x.storeId) + l.qty } } : p;
+        })
+      }));
+      notify(`Vente ${x.no} annulée`);
+      return null;
+    };
     const addStore = () => {
       const name = newStore.trim();
       if (!name) return;
@@ -2131,6 +2682,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
         deposits: d.deposits.filter((x) => x.storeId !== id),
         movements: d.movements.filter((x) => x.storeId !== id),
         expenses: d.expenses.filter((x) => x.storeId !== id),
+        sales: d.sales.filter((x) => x.storeId !== id),
         stores: d.stores.filter((x) => x.id !== id),
         products: d.products.map((p) => {
           const qty = { ...p.qty };
@@ -2147,6 +2699,10 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     const exportDeposits = () => {
       download("versements.csv", depositsCsv(data, data.deposits), "text/csv;charset=utf-8");
       notify("Export des versements cr\xE9\xE9 (ouvrable dans Excel)");
+    };
+    const exportSales = () => {
+      download("ventes.csv", salesCsv(data, data.sales), "text/csv;charset=utf-8");
+      notify("Export des ventes créé (ouvrable dans Excel)");
     };
     const exportJson = () => {
       download("fiche-inventaire-sauvegarde.json", JSON.stringify(data, null, 2), "application/json");
@@ -2166,7 +2722,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       }
     };
     const reset = () => {
-      if (!window.confirm("Remettre toutes les donn\xE9es comme dans la fiche v3 ? Vos modifications seront perdues, y compris dans Supabase.")) return;
+      if (!window.confirm("Remettre toutes les donn\xE9es comme dans la fiche v3 ? Vos modifications et toutes les ventes seront perdues, y compris dans Supabase.")) return;
       setData(seedData());
       setView("dashboard");
     };
@@ -2232,6 +2788,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "sidefoot", children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportCsv, children: "Exporter en CSV (Excel)" }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportDeposits, children: "Exporter les versements (CSV)" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportSales, children: "Exporter les ventes (CSV)" }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportJson, children: "Sauvegarder (JSON)" }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "sbtn", children: [
               "Importer une sauvegarde",
@@ -2333,6 +2890,10 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
                 store,
                 data,
                 stat: stats.perStore[store.id],
+                cash: cashInfo(data, store.id),
+                salesOk,
+                onSell,
+                onCancelSale,
                 setQty,
                 onRename: renameStore,
                 onDelete: deleteStore,
