@@ -167,6 +167,8 @@ tr.flash td{animation:fl 2.2s}
 .cancelled-row td{color:#98a1b8;text-decoration:line-through}
 .cancelled-row td:last-child,.cancelled-row td .badge{text-decoration:none}
 @media (max-width: 860px){.pos{grid-template-columns:1fr}}
+.toolgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px}
+.toolgrid .btn{display:block;text-align:center;margin:0}
 
 /* ---- Adaptations pour le navigateur (téléphone / tablette) ---- */
 @media (max-width: 860px){
@@ -1075,7 +1077,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     );
   }
   function Accounts(props) {
-    const { data, email, notify } = props;
+    const { data, email, notify, tools } = props;
     const [rows, setRows] = useS(null);
     const [missing, setMissing] = useS(false);
     const [err, setErr] = useS("");
@@ -1121,6 +1123,25 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       notify("Accès retiré");
       void load();
     };
+    const toolsPanel = tools ? el(
+      "div",
+      { className: "panel", style: { marginTop: "14px" } },
+      el("h3", null, "Données et sauvegardes"),
+      el("div", { className: "muted", style: { marginBottom: "10px" } }, "Exports Excel (CSV), sauvegarde complète et restauration. Réservé à l’administrateur."),
+      el(
+        "div",
+        { className: "toolgrid" },
+        el("button", { className: "btn ghost", onClick: tools.exportCsv }, "Exporter en CSV (Excel)"),
+        el("button", { className: "btn ghost", onClick: tools.exportDeposits }, "Exporter les versements (CSV)"),
+        el("button", { className: "btn ghost", onClick: tools.exportSales }, "Exporter les ventes (CSV)"),
+        el("button", { className: "btn ghost", onClick: tools.exportJson }, "Sauvegarder (JSON)"),
+        el("label", { className: "btn ghost", style: { cursor: "pointer" } }, "Importer une sauvegarde", el("input", { type: "file", accept: ".json,application/json", hidden: true, onChange: (e) => {
+          void tools.importJson(e.target.files?.[0]);
+          e.target.value = "";
+        } })),
+        el("button", { className: "btn danger", onClick: tools.reset }, "Réinitialiser (données v3)")
+      )
+    ) : null;
     return el(
       F,
       null,
@@ -1172,7 +1193,8 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
             rows !== null && rows.length === 0 ? el("tr", null, el("td", { colSpan: 5, className: "empty" }, "Aucun compte.")) : null
           )
         )
-      )
+      ),
+      toolsPanel
     );
   }
   function TicketArea({ job }) {
@@ -3089,26 +3111,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
             storeErr && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "serr", children: storeErr })) : null
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "sidefoot", children: [
-            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportCsv, children: "Exporter en CSV (Excel)" }),
-            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportDeposits, children: "Exporter les versements (CSV)" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportSales, children: "Exporter les ventes (CSV)" }),
-            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportJson, children: "Sauvegarder (JSON)" }),
-            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "sbtn", children: [
-              "Importer une sauvegarde",
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-                "input",
-                {
-                  type: "file",
-                  accept: ".json,application/json",
-                  hidden: true,
-                  onChange: (e) => {
-                    void importJson(e.target.files?.[0]);
-                    e.target.value = "";
-                  }
-                }
-              )
-            ] }),
-            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn warnbtn", onClick: reset, children: "R\xE9initialiser (donn\xE9es v3)" }),
+            isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportSales, children: "Exporter les ventes (CSV)" }),
             online && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: () => void refresh(), children: "Actualiser depuis Supabase" }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { className: "sbtn", onClick: () => void signOut(), title: email, children: [
               "Se d\xE9connecter (",
@@ -3120,7 +3123,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("main", { className: "main", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "top", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: title }) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "body", children: [
-            page === "accounts" && !isManager && el(Accounts, { data, email, notify }),
+            page === "accounts" && !isManager && el(Accounts, { data, email, notify, tools: { exportCsv, exportDeposits, exportSales, exportJson, importJson, reset } }),
             page === "none" && el("div", { className: "panel" }, "Aucun point de vente n’est rattaché à votre compte, ou ses données ne sont pas disponibles. Contactez l’administrateur."),
             page === "dashboard" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
               Dashboard,
