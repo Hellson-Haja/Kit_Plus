@@ -914,6 +914,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     return Number(CFG.TICKET_WIDTH_MM) === 58 ? 58 : 80;
   };
   var saleQty = (x) => x.lines.reduce((a, l) => a + l.qty, 0);
+  var isOtherLine = (l) => String(l.productId).startsWith("autre:");
   function nextSaleNo(d, storeId, date) {
     const base = `VT-${date.slice(0, 4)}-`;
     const max = d.sales.reduce(
@@ -974,7 +975,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
         x.cashier,
         x.customer,
         x.status === "valid" ? "Validée" : "Annulée",
-        x.lines.map((l) => `${l.ref} x${l.qty}`).join(" | "),
+        x.lines.map((l) => `${isOtherLine(l) ? l.name : l.ref} x${l.qty}`).join(" | "),
         x.total,
         x.received
       ].map(esc).join(";"));
@@ -1226,6 +1227,9 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     const [err, setErr] = useS("");
     const [range, setRange] = useS({ from: today(), to: today() });
     const [mm, setMm] = useS(ticketMm());
+    const [otherName, setOtherName] = useS("");
+    const [otherPrice, setOtherPrice] = useS("");
+    const [otherQty, setOtherQty] = useS("1");
     const needle = q.trim().toLowerCase();
     const byId = useM(() => new Map(data.products.map((p) => [p.id, p])), [data.products]);
     const inCart = (id) => cart.find((c) => c.productId === id)?.qty ?? 0;
@@ -1251,7 +1255,34 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       setErr("");
       setCart((c) => c.some((x) => x.productId === p.id) ? c.map((x) => x.productId === p.id ? { ...x, qty: x.qty + 1 } : x) : [...c, { productId: p.id, qty: 1 }]);
     };
+    const addOther = () => {
+      const nm = otherName.trim();
+      const pr = parsePrice(otherPrice);
+      const qn = Math.floor(Number(otherQty));
+      if (!nm) {
+        setErr("Saisissez la désignation du produit hors stock.");
+        return;
+      }
+      if (pr === void 0 || pr === null || pr <= 0) {
+        setErr(`Saisissez un prix valide pour « ${nm} ».`);
+        return;
+      }
+      if (!(qn >= 1)) {
+        setErr("Quantité invalide.");
+        return;
+      }
+      setErr("");
+      setCart((c) => [...c, { productId: "autre:" + uid(), qty: qn, other: true, name: nm, price: pr }]);
+      setOtherName("");
+      setOtherPrice("");
+      setOtherQty("1");
+    };
     const setLineQty = (p, n) => {
+      if (p.other) {
+        setErr("");
+        setCart((c) => n <= 0 ? c.filter((x) => x.productId !== p.id) : c.map((x) => x.productId === p.id ? { ...x, qty: n } : x));
+        return;
+      }
       const max = qtyIn(p, store.id);
       const v = Math.min(n, max);
       setErr(n > max ? `Stock disponible pour « ${p.ref} » : ${max}` : "");
@@ -1266,7 +1297,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
         setQ("");
       }
     };
-    const rows = cart.map((c) => ({ c, p: byId.get(c.productId) })).filter((x) => x.p);
+    const rows = cart.map((c) => ({ c, p: c.other ? { id: c.productId, ref: "Autre", name: c.name, price: c.price, other: true } : byId.get(c.productId) })).filter((x) => x.p);
     const total = Math.round(rows.reduce((a, { c, p }) => a + c.qty * (p.price ?? 0), 0) * 100) / 100;
     const rec = received.trim() === "" ? total : parsePrice(received);
     const diff = rec === void 0 || rec === null ? null : Math.round((rec - total) * 100) / 100;
@@ -1298,6 +1329,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       right: [4, 5],
       foot: ["TOTAL", "", "", "", fmt(periodQty), fmt(periodTotal)]
     });
+    const otherTotal = mine.filter((x) => x.status === "valid").reduce((a, x) => a + x.lines.filter(isOtherLine).reduce((b, l) => b + l.qty * (l.price ?? 0), 0), 0);
     const cur = CURRENCY ? " " + CURRENCY : "";
     return el(
       F,
@@ -1309,7 +1341,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
         el("div", { className: "card" }, el("div", { className: "l" }, "Caisse à verser"), el("div", { className: "n" + (cash.balance < 0 ? " neg" : "") }, fmt(cash.balance)), el("div", { className: "muted" }, cash.since ? `ventes ${fmt(cash.sold)} − versements ${fmt(cash.paid)}` : "aucune vente enregistrée")),
         el("div", { className: "card" }, el("div", { className: "l" }, "Ventes du jour"), el("div", { className: "n" }, fmt(todayTotal)), el("div", { className: "muted" }, `${todayCount} ticket(s)`)),
         el("div", { className: "card" }, el("div", { className: "l" }, "Ventes de la période"), el("div", { className: "n" }, fmt(periodTotal)), el("div", { className: "muted" }, rangeLabel(range))),
-        el("div", { className: "card" }, el("div", { className: "l" }, "Total des ventes"), el("div", { className: "n" }, fmt(cash.sold)), el("div", { className: "muted" }, `${cash.count} ticket(s) validé(s)`))
+        el("div", { className: "card" }, el("div", { className: "l" }, "Total des ventes"), el("div", { className: "n" }, fmt(cash.sold)), el("div", { className: "muted" }, `${cash.count} ticket(s) validé(s)` + (otherTotal > 0 ? ` · dont hors stock ${fmt(otherTotal)}` : "")))
       ),
       cash.ignored > 0 ? el("div", { className: "muted", style: { marginBottom: "10px" } }, `Versements antérieurs à la première vente (non déduits de la caisse) : ${fmt(cash.ignored)}`) : null,
       el(
@@ -1331,6 +1363,23 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
             )),
             found.length > 40 ? el("div", { className: "muted", style: { padding: "8px" } }, `${found.length} résultats : affinez la recherche.`) : null,
             found.length === 0 ? el("div", { className: "muted", style: { padding: "8px" } }, "Aucun article en stock ici pour cette recherche.") : null
+          ),
+          el("hr", { style: { border: 0, borderTop: "1px solid #e3e8f4", margin: "14px 0 10px" } }),
+          el("b", null, "Autre (produit hors stock)"),
+          el("div", { className: "muted", style: { margin: "2px 0 6px" } }, "Ajouté au même ticket et compté dans la caisse, sans toucher au stock."),
+          el(
+            "div",
+            { className: "fgrid" },
+            el("input", { id: "other-name", className: "field full", placeholder: "Désignation (ex. recharge, chargeur…)", value: otherName, onChange: (e) => setOtherName(e.target.value), onKeyDown: (e) => {
+              if (e.key === "Enter") addOther();
+            } }),
+            el("input", { id: "other-price", className: "field", placeholder: "Prix unitaire", value: otherPrice, onChange: (e) => setOtherPrice(e.target.value), onKeyDown: (e) => {
+              if (e.key === "Enter") addOther();
+            } }),
+            el("input", { id: "other-qty", className: "field", placeholder: "Quantité", value: otherQty, onChange: (e) => setOtherQty(e.target.value), onKeyDown: (e) => {
+              if (e.key === "Enter") addOther();
+            } }),
+            el("button", { className: "btn ghost full", onClick: addOther }, "Ajouter au ticket")
           )
         ),
         el(
@@ -2841,6 +2890,14 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       const snap = [];
       let total = 0;
       for (const l of lines) {
+        if (l.other) {
+          const nm = (l.name || "").trim();
+          if (!nm) return { error: "Un article « Autre » n’a pas de désignation" };
+          if (!(l.price > 0)) return { error: `Le prix de « ${nm} » est invalide` };
+          snap.push({ productId: l.productId, qty: l.qty, ref: "Autre", name: nm, price: l.price });
+          total += l.qty * l.price;
+          continue;
+        }
         const p = data.products.find((x) => x.id === l.productId);
         if (!p) return { error: "Un article du panier n’existe plus dans la liste" };
         if (p.price === null) return { error: `L’article « ${p.ref} » n’a pas de prix` };
