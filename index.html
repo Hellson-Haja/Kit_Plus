@@ -885,11 +885,26 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
   }
   var el = (type, props, ...kids) => (0, import_jsx_runtime.jsx)(type, { ...props || {}, children: kids.length === 1 ? kids[0] : kids }, props ? props.key : void 0);
   var F = import_jsx_runtime.Fragment;
-  var { useState: useS, useMemo: useM } = import_react;
+  var { useState: useS, useMemo: useM, useEffect: useE } = import_react;
   var CFG = window.APP_CONFIG || {};
   var CURRENCY = CFG.CURRENCY ?? "";
   var CASHIER_KEY = "fiche-inventaire-cashier";
   var TICKET_KEY = "fiche-inventaire-ticket-mm";
+  var ROLE_KEY = "fiche-inventaire-role";
+  var isMissingTable = (msg) => /Could not find the table|does not exist|schema cache/i.test(msg || "");
+  async function loadProfile(userId) {
+    const { data, error } = await supabase.from("profiles").select("role,store_id,full_name").eq("user_id", userId).maybeSingle();
+    if (error) {
+      if (isMissingTable(error.message)) return { role: "admin", legacy: true, storeId: "", name: "" };
+      throw new Error("profil : " + error.message);
+    }
+    if (!data) return null;
+    if (data.role === "manager") {
+      if (!data.store_id) return null;
+      return { role: "manager", storeId: data.store_id, name: data.full_name ?? "", legacy: false };
+    }
+    return { role: "admin", storeId: "", name: data.full_name ?? "", legacy: false };
+  }
   var ticketMm = () => {
     try {
       const v = Number(localStorage.getItem(TICKET_KEY));
@@ -965,6 +980,199 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       ].map(esc).join(";"));
     }
     return "\uFEFF" + lines.join("\r\n");
+  }
+  function Bons(props) {
+    const { store, data, onValidate, onPrint } = props;
+    const [open, setOpen] = useS("");
+    const [who, setWho] = useS(() => {
+      try {
+        return localStorage.getItem(CASHIER_KEY) ?? "";
+      } catch {
+        return "";
+      }
+    });
+    const [busy, setBusy] = useS("");
+    const [err, setErr] = useS("");
+    const list = data.movements.filter((m) => m.storeId === store.id).sort((a, b) => (a.status === "draft" ? 0 : 1) - (b.status === "draft" ? 0 : 1) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const label = (m) => m.type === "sortie" ? "Entrée de stock (du stock principal)" : "Retour vers le stock principal";
+    const badge = (m) => m.status === "draft" ? el("span", { className: "badge draft" }, "À valider") : m.status === "valid" ? el("span", { className: "badge valid" }, "Validé") : el("span", { className: "badge cancelled" }, "Annulé");
+    const validate = async (m) => {
+      setBusy(m.id);
+      setErr("");
+      try {
+        localStorage.setItem(CASHIER_KEY, who);
+      } catch {
+      }
+      const e = await onValidate(m.id, who.trim());
+      setBusy("");
+      if (e) setErr(e);
+      else setOpen("");
+    };
+    return el(
+      F,
+      null,
+      el("div", { className: "muted", style: { marginBottom: "10px" } }, "Les bons sont préparés par l’administrateur. Vérifiez les articles reçus (ou remis, pour un retour), puis validez : le stock est mis à jour et la facture s’imprime."),
+      err ? el("div", { className: "err", style: { marginBottom: "10px" } }, err) : null,
+      el(
+        "div",
+        { className: "tablewrap" },
+        el(
+          "table",
+          { className: "grid" },
+          el("thead", null, el("tr", null, el("th", { className: "l" }, "N°"), el("th", { className: "l" }, "Date"), el("th", { className: "l" }, "Type"), el("th", null, "Articles"), el("th", null, "Valeur"), el("th", { className: "l" }, "Statut"), el("th", null))),
+          el(
+            "tbody",
+            null,
+            list.map((m) => {
+              const t = movementTotals(m, data.products);
+              return el(
+                F,
+                { key: m.id },
+                el(
+                  "tr",
+                  null,
+                  el("td", { className: "l" }, m.no || "—"),
+                  el("td", { className: "l" }, fmtDate(m.date)),
+                  el("td", { className: "l" }, label(m)),
+                  el("td", null, fmt(t.qty)),
+                  el("td", null, fmt(t.value)),
+                  el("td", { className: "l" }, badge(m)),
+                  el("td", null, el("button", { className: "btn ghost", style: { padding: "4px 10px" }, onClick: () => {
+                    setOpen(open === m.id ? "" : m.id);
+                    setErr("");
+                  } }, open === m.id ? "Fermer" : m.status === "draft" ? "Voir / Valider" : "Voir"))
+                ),
+                open === m.id ? el(
+                  "tr",
+                  null,
+                  el(
+                    "td",
+                    { colSpan: 7 },
+                    el(
+                      "div",
+                      { style: { padding: "8px 4px" } },
+                      el("table", { className: "mini" }, el("tbody", null, m.lines.filter((l) => l.qty > 0).map((l, i) => {
+                        const inf = lineInfo(l, data.products);
+                        return el("tr", { key: i }, el("td", null, el("b", null, inf.ref)), el("td", null, inf.name), el("td", { className: "r" }, inf.price === null ? "" : fmt(inf.price)), el("td", { className: "r" }, "× " + fmt(l.qty)), el("td", { className: "r" }, fmt(l.qty * (inf.price ?? 0))));
+                      }))),
+                      m.note ? el("div", { className: "muted" }, "Observations : " + m.note) : null,
+                      m.status === "draft" ? el(
+                        "div",
+                        { className: "fgrid" },
+                        el("input", { className: "field", placeholder: m.type === "sortie" ? "Reçu par (votre nom)" : "Remis par (votre nom)", value: who, onChange: (e) => setWho(e.target.value) }),
+                        el("button", { className: "btn", disabled: busy === m.id, onClick: () => void validate(m) }, busy === m.id ? "Validation…" : m.type === "sortie" ? "Valider la réception" : "Valider le retour")
+                      ) : el("button", { className: "btn ghost", style: { marginTop: "8px" }, onClick: () => onPrint(movementPrint(m, data.stores, data.products)) }, "Réimprimer la facture")
+                    )
+                  )
+                ) : null
+              );
+            }),
+            list.length === 0 ? el("tr", null, el("td", { colSpan: 7, className: "empty" }, "Aucun bon pour ce point de vente.")) : null
+          )
+        )
+      )
+    );
+  }
+  function Accounts(props) {
+    const { data, email, notify } = props;
+    const [rows, setRows] = useS(null);
+    const [missing, setMissing] = useS(false);
+    const [err, setErr] = useS("");
+    const [em, setEm] = useS("");
+    const [nm, setNm] = useS("");
+    const [st, setSt] = useS(data.stores[0]?.id ?? "");
+    const [busy, setBusy] = useS(false);
+    const load = async () => {
+      const { data: d, error } = await supabase.from("profiles").select("*").order("role").order("email");
+      if (error) {
+        if (isMissingTable(error.message)) {
+          setMissing(true);
+          setRows([]);
+        } else setErr(error.message);
+        return;
+      }
+      setMissing(false);
+      setRows(d);
+    };
+    useE(() => {
+      void load();
+    }, []);
+    const storeName = (id) => data.stores.find((x) => x.id === id)?.name ?? "—";
+    const assign = async (mail, store, name, done) => {
+      setBusy(true);
+      setErr("");
+      const { error } = await supabase.rpc("assign_manager", { p_email: mail, p_store: store, p_name: name });
+      setBusy(false);
+      if (error) {
+        setErr(error.message);
+        return;
+      }
+      if (done) done();
+      void load();
+    };
+    const remove = async (r) => {
+      if (!window.confirm(`Retirer l’accès de ${r.email} ? Son compte ne pourra plus rien voir (il n’est pas supprimé dans Supabase).`)) return;
+      const { error } = await supabase.from("profiles").delete().eq("user_id", r.user_id);
+      if (error) {
+        setErr(error.message);
+        return;
+      }
+      notify("Accès retiré");
+      void load();
+    };
+    return el(
+      F,
+      null,
+      missing ? el("div", { className: "banner" }, "Les comptes ne sont pas encore activés dans Supabase : exécutez le script comptes.sql (SQL Editor), puis rouvrez cette page. En attendant, tous les comptes ont tous les droits.") : null,
+      el(
+        "div",
+        { className: "panel" },
+        el("h3", null, "Ajouter un responsable de point de vente"),
+        el("div", { className: "muted", style: { marginBottom: "10px" } }, "1) Créez d’abord son compte dans Supabase : Authentication › Users › Add user › Create new user (email + mot de passe, cochez « Auto Confirm User »).  2) Rattachez ensuite son email à un point de vente ci-dessous. Un compte absent de cette liste n’a accès à rien."),
+        el(
+          "div",
+          { className: "fgrid" },
+          el("input", { id: "acc-email", className: "field", type: "email", placeholder: "Email du responsable", value: em, onChange: (e) => setEm(e.target.value) }),
+          el("input", { id: "acc-name", className: "field", placeholder: "Nom (facultatif)", value: nm, onChange: (e) => setNm(e.target.value) }),
+          el("select", { id: "acc-store", className: "field", value: st, onChange: (e) => setSt(e.target.value) }, data.stores.map((x) => el("option", { key: x.id, value: x.id }, x.name))),
+          el("button", { className: "btn", disabled: busy || missing, onClick: () => {
+            if (!em.trim() || !st) {
+              setErr("Saisissez l’email du responsable et choisissez son point de vente.");
+              return;
+            }
+            void assign(em.trim(), st, nm.trim(), () => {
+              setEm("");
+              setNm("");
+              notify("Compte rattaché au point de vente");
+            });
+          } }, "Rattacher")
+        ),
+        err ? el("div", { className: "err", style: { marginTop: "8px" } }, err) : null
+      ),
+      el(
+        "div",
+        { className: "tablewrap", style: { marginTop: "14px" } },
+        el(
+          "table",
+          { className: "grid" },
+          el("thead", null, el("tr", null, el("th", { className: "l" }, "Email"), el("th", { className: "l" }, "Nom"), el("th", { className: "l" }, "Rôle"), el("th", { className: "l" }, "Point de vente"), el("th", null))),
+          el(
+            "tbody",
+            null,
+            (rows ?? []).map((r) => el(
+              "tr",
+              { key: r.user_id },
+              el("td", { className: "l" }, r.email, r.email === email ? " (vous)" : ""),
+              el("td", { className: "l" }, r.full_name),
+              el("td", { className: "l" }, r.role === "admin" ? "Administrateur" : "Responsable"),
+              el("td", { className: "l" }, r.role === "admin" ? "Tous" : el("select", { className: "field", disabled: busy, value: r.store_id ?? "", onChange: (e) => void assign(r.email, e.target.value, r.full_name ?? "", () => notify("Point de vente modifié")) }, data.stores.map((x) => el("option", { key: x.id, value: x.id }, x.name)))),
+              el("td", null, r.role === "admin" ? null : el("button", { className: "btn danger", style: { padding: "4px 10px" }, onClick: () => void remove(r) }, "Retirer l’accès"))
+            )),
+            rows !== null && rows.length === 0 ? el("tr", null, el("td", { colSpan: 5, className: "empty" }, "Aucun compte.")) : null
+          )
+        )
+      )
+    );
   }
   function TicketArea({ job }) {
     const cur = job.currency ? " " + job.currency : "";
@@ -1791,7 +1999,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     ] });
   }
   function Deposits(props) {
-    const { store, deposits, onAdd, onPatch, onDelete, onPrint, cash } = props;
+    const { store, deposits, onAdd, onPatch, onDelete, onPrint, cash, readOnly } = props;
     const [date, setDate] = (0, import_react.useState)(today());
     const [amount, setAmount] = (0, import_react.useState)("");
     const [by, setBy] = (0, import_react.useState)("");
@@ -1836,6 +2044,16 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       el("span", { className: "muted" }, `(ventes ${fmt(cash.sold)} − versements ${fmt(cash.paid)}, depuis le ${fmtDate(cash.since)})`),
       cash.balance > 0 ? el("button", { className: "btn ghost", onClick: () => setAmount(String(cash.balance)) }, "Verser toute la caisse") : null
     ) : null;
+    const roRow = (d) => el(
+      "tr",
+      { key: d.id },
+      el("td", { className: "l" }, fmtDate(d.date)),
+      el("td", null, fmt(d.amount)),
+      el("td", { className: "l" }, d.by),
+      el("td", { className: "l" }, d.to),
+      el("td", { className: "l" }, d.note),
+      el("td", null)
+    );
     const money = (id) => (v) => {
       const n = parsePrice(v);
       if (n === void 0 || n === null || n <= 0) return false;
@@ -1893,7 +2111,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {})
         ] }) }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tbody", { children: [
-          list.map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+          list.map((d) => readOnly ? roRow(d) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", { className: "l", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
               TextCell,
               {
@@ -2139,8 +2357,8 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     ] });
   }
   function StoreView(props) {
-    const { store, data, stat, setQty, onRename, onDelete, onAddDeposit, onPatchDeposit, onDeleteDeposit, onPrint, isMain, second, cash, salesOk, onSell, onCancelSale } = props;
-    const [tab, setTab] = (0, import_react.useState)("stock");
+    const { store, data, stat, setQty, onRename, onDelete, onAddDeposit, onPatchDeposit, onDeleteDeposit, onPrint, isMain, second, cash, salesOk, onSell, onCancelSale, isManager, onValidateRemote } = props;
+    const [tab, setTab] = (0, import_react.useState)(isManager ? "sales" : "stock");
     const [pinned, setPinned] = (0, import_react.useState)(/* @__PURE__ */ new Set());
     const [q, setQ] = (0, import_react.useState)("");
     const pin = (id) => setPinned((prev) => new Set(prev).add(id));
@@ -2176,15 +2394,20 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       right: [2, 3, 4]
     });
     const nbSales = data.sales.filter((x) => x.storeId === store.id && x.status === "valid").length;
+    const nbBons = data.movements.filter((x) => x.storeId === store.id && x.status === "draft").length;
     const tabs = el(
       "div",
       { className: "tabs" },
-      el("button", { className: "tab" + (tab === "stock" ? " on" : ""), onClick: () => setTab("stock") }, "Stock"),
+      !isManager ? el("button", { className: "tab" + (tab === "stock" ? " on" : ""), onClick: () => setTab("stock") }, "Stock") : null,
       !isMain ? el("button", { className: "tab" + (tab === "sales" ? " on" : ""), onClick: () => setTab("sales") }, `Ventes (${nbSales})`) : null,
+      isManager ? el("button", { className: "tab" + (tab === "bons" ? " on" : ""), onClick: () => setTab("bons") }, `Entrées / Retours${nbBons ? ` (${nbBons} à valider)` : ""}`) : null,
       el("button", { className: "tab" + (tab === "deposits" ? " on" : ""), onClick: () => setTab("deposits") }, isMain ? `Mouvements (${data.movements.length})` : `Versements (${data.deposits.filter((d) => d.storeId === store.id).length})`)
     );
     if (tab === "sales" && !isMain) {
       return el(F, null, tabs, el(Sales, { store, data, cash, enabled: salesOk, onSell, onCancel: onCancelSale, onPrint }));
+    }
+    if (tab === "bons" && isManager) {
+      return el(F, null, tabs, el(Bons, { store, data, onValidate: onValidateRemote, onPrint }));
     }
     if (tab === "deposits" && isMain) {
       return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
@@ -2201,6 +2424,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
             store,
             deposits: data.deposits.filter((d) => d.storeId === store.id),
             cash,
+            readOnly: isManager,
             onAdd: onAddDeposit,
             onPatch: onPatchDeposit,
             onDelete: onDeleteDeposit,
@@ -2310,9 +2534,11 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     ] });
   }
   function Inventory(props) {
-    const { initial, online, email } = props;
+    const { initial, online, email, profile } = props;
+    const isManager = profile?.role === "manager";
+    const myStoreId = profile?.storeId ?? "";
     const [data, setData] = (0, import_react.useState)(initial);
-    const [view, setView] = (0, import_react.useState)("dashboard");
+    const [view, setView] = (0, import_react.useState)(isManager ? myStoreId : "dashboard");
     const [startNoPrice, setStartNoPrice] = (0, import_react.useState)(false);
     const [toast, setToast] = (0, import_react.useState)("");
     const [newStore, setNewStore] = (0, import_react.useState)("");
@@ -2322,7 +2548,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     const jobCount = (0, import_react.useRef)(0);
     (0, import_react.useEffect)(() => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        if (!isManager) localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
       } catch {
       }
     }, [data]);
@@ -2363,7 +2589,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
     (0, import_react.useEffect)(() => {
       if (data === syncedRef.current) return;
       try {
-        localStorage.setItem(PENDING_KEY, "1");
+        if (!isManager) localStorage.setItem(PENDING_KEY, "1");
       } catch {
       }
       if (!online) return;
@@ -2587,6 +2813,25 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       return null;
     };
     const onDeleteMovement = (id) => setData((d) => ({ ...d, movements: d.movements.filter((m) => !(m.id === id && m.status === "draft")) }));
+    const onValidateRemote = async (id, who) => {
+      if (sync === "saving" || dataRef.current !== syncedRef.current) return "Une synchronisation est en cours : réessayez dans un instant.";
+      const { data: no, error } = await supabase.rpc("validate_movement", { p_id: id, p_who: who ?? "" });
+      if (error) return error.message;
+      try {
+        const remote = await loadRemote();
+        syncedRef.current = remote;
+        setSalesOk(salesReady);
+        setData(remote);
+        setSync("ok");
+        setSyncMsg("");
+        const vm = remote.movements.find((x) => x.id === id);
+        notify(`Bon ${vm?.no || no} validé`);
+        if (vm) onPrint(movementPrint(vm, remote.stores, remote.products));
+      } catch (e) {
+        notify("Bon validé, mais l’actualisation a échoué : cliquez sur « Actualiser depuis Supabase ».");
+      }
+      return null;
+    };
     const onSell = (storeId, f) => {
       const st = data.stores.find((x) => x.id === storeId);
       if (!st) return { error: "Point de vente introuvable" };
@@ -2726,15 +2971,15 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       setData(seedData());
       setView("dashboard");
     };
-    const store = data.stores.find((s) => s.id === view);
-    const page = store ? "store" : view === "recap" ? "recap" : view === "deposits" ? "deposits" : view === "main" ? "main" : "dashboard";
-    const title = store ? store.name : page === "recap" ? "R\xE9capitulatif \u2014 tous les lieux" : page === "deposits" ? "R\xE9capitulatif des versements" : page === "main" ? "Stock principal" : "Tableau de bord";
+    const store = data.stores.find((s) => s.id === (isManager ? myStoreId : view));
+    const page = isManager ? store ? "store" : "none" : store ? "store" : view === "recap" ? "recap" : view === "deposits" ? "deposits" : view === "main" ? "main" : view === "accounts" ? "accounts" : "dashboard";
+    const title = store ? store.name : page === "none" ? "Fiche d\u2019inventaire" : page === "accounts" ? "Comptes" : page === "recap" ? "R\xE9capitulatif \u2014 tous les lieux" : page === "deposits" ? "R\xE9capitulatif des versements" : page === "main" ? "Stock principal" : "Tableau de bord";
     return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "app", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("aside", { className: "side", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "brand", children: [
             "Fiche d\u2019inventaire",
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("small", { children: [
+            isManager ? el("small", null, "Responsable de point de vente") : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("small", { children: [
               "Valeur totale : ",
               fmt(stats.value)
             ] }),
@@ -2744,7 +2989,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
             ] })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "nav", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "navbtn" + (page === "dashboard" ? " on" : ""), onClick: () => setView("dashboard"), children: "Tableau de bord" }),
+            !isManager ? el(F, null, /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "navbtn" + (page === "dashboard" ? " on" : ""), onClick: () => setView("dashboard"), children: "Tableau de bord" }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
               "button",
               {
@@ -2764,12 +3009,13 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Stock principal" }),
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "v", children: fmt(stats.main.value) })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h4", { children: "Points de vente" }),
-            data.stores.map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { className: "navbtn" + (view === s.id ? " on" : ""), onClick: () => setView(s.id), children: [
+            el("button", { className: "navbtn" + (page === "accounts" ? " on" : ""), onClick: () => setView("accounts") }, "Comptes"),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h4", { children: "Points de vente" })) : null,
+            data.stores.map((s) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { className: "navbtn" + ((isManager ? myStoreId : view) === s.id ? " on" : ""), onClick: () => setView(s.id), children: [
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: s.name }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "v", children: fmt(stats.perStore[s.id].value) })
+              isManager ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "v", children: fmt(stats.perStore[s.id].value) })
             ] }, s.id)),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "addstore", children: [
+            !isManager ? el(F, null, /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "addstore", children: [
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
                 "input",
                 {
@@ -2783,14 +3029,14 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
               ),
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: addStore, children: "+" })
             ] }),
-            storeErr && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "serr", children: storeErr })
+            storeErr && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "serr", children: storeErr })) : null
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "sidefoot", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportCsv, children: "Exporter en CSV (Excel)" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportDeposits, children: "Exporter les versements (CSV)" }),
+            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportCsv, children: "Exporter en CSV (Excel)" }),
+            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportDeposits, children: "Exporter les versements (CSV)" }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportSales, children: "Exporter les ventes (CSV)" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportJson, children: "Sauvegarder (JSON)" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "sbtn", children: [
+            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: exportJson, children: "Sauvegarder (JSON)" }),
+            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "sbtn", children: [
               "Importer une sauvegarde",
               /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
                 "input",
@@ -2805,7 +3051,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
                 }
               )
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn warnbtn", onClick: reset, children: "R\xE9initialiser (donn\xE9es v3)" }),
+            !isManager && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn warnbtn", onClick: reset, children: "R\xE9initialiser (donn\xE9es v3)" }),
             online && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "sbtn", onClick: () => void refresh(), children: "Actualiser depuis Supabase" }),
             /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { className: "sbtn", onClick: () => void signOut(), title: email, children: [
               "Se d\xE9connecter (",
@@ -2817,6 +3063,8 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("main", { className: "main", children: [
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "top", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", { children: title }) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "body", children: [
+            page === "accounts" && !isManager && el(Accounts, { data, email, notify }),
+            page === "none" && el("div", { className: "panel" }, "Aucun point de vente n’est rattaché à votre compte, ou ses données ne sont pas disponibles. Contactez l’administrateur."),
             page === "dashboard" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
               Dashboard,
               {
@@ -2894,6 +3142,8 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
                 salesOk,
                 onSell,
                 onCancelSale,
+                isManager,
+                onValidateRemote,
                 setQty,
                 onRename: renameStore,
                 onDelete: deleteStore,
@@ -2944,7 +3194,7 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       err && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "err", children: err })
     ] });
   }
-  function Boot({ email }) {
+  function Boot({ email, userId }) {
     const [st, setSt] = (0, import_react.useState)({ phase: "loading" });
     const [attempt, setAttempt] = (0, import_react.useState)(0);
     const mounted = (0, import_react.useRef)(true);
@@ -2961,7 +3211,25 @@ ${m}`}var j=class extends Error{constructor({message:e,code:r,cause:s,name:n}){v
       setSt({ phase: "loading" });
       void (async () => {
         try {
+          const prof = await loadProfile(userId);
+          if (!prof) {
+            if (mounted.current) setSt({ phase: "denied" });
+            return;
+          }
+          try {
+            localStorage.setItem(ROLE_KEY, prof.role);
+          } catch {
+          }
           const remote = await loadRemote();
+          if (prof.role === "manager") {
+            try {
+              localStorage.removeItem(STORAGE_KEY);
+              localStorage.removeItem(PENDING_KEY);
+            } catch {
+            }
+            if (mounted.current) setSt({ phase: "ready", data: remote, online: true, profile: prof });
+            return;
+          }
           const local = loadData();
           const remoteEmpty = remote.stores.length === 0 && remote.products.length === 0;
           const pending = localStorage.getItem(PENDING_KEY) === "1";
@@ -2982,22 +3250,37 @@ Envoyer vos donn\xE9es actuelles (${local.products.length} produits, ${local.sto
             base = local;
           }
           localStorage.removeItem(PENDING_KEY);
-          if (mounted.current) setSt({ phase: "ready", data: base, online: true });
+          if (mounted.current) setSt({ phase: "ready", data: base, online: true, profile: prof });
         } catch (e) {
           if (mounted.current) setSt({ phase: "error", msg: e instanceof Error ? e.message : String(e) });
         }
       })();
     }, [attempt]);
     if (st.phase === "loading") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Splash, { text: "Chargement des donn\xE9es depuis Supabase\u2026" });
+    if (st.phase === "denied") {
+      return el(
+        Splash,
+        { text: "Votre compte n’est pas encore activé." },
+        el("p", null, `Demandez à l’administrateur de rattacher votre adresse (${email}) à votre point de vente, puis réessayez.`),
+        el("button", { className: "btn", onClick: () => setAttempt((a) => a + 1) }, "Réessayer"),
+        el("button", { className: "btn ghost", onClick: () => void supabase.auth.signOut() }, "Se déconnecter")
+      );
+    }
     if (st.phase === "error") {
       return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Splash, { text: "Impossible de joindre la base de donn\xE9es.", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "err", children: st.msg }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "btn", onClick: () => setAttempt((a) => a + 1), children: "R\xE9essayer" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "btn ghost", onClick: () => setSt({ phase: "ready", data: loadData(), online: false }), children: "Continuer hors connexion" }),
+        (() => {
+          try {
+            return localStorage.getItem(ROLE_KEY) !== "manager";
+          } catch {
+            return true;
+          }
+        })() && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "btn ghost", onClick: () => setSt({ phase: "ready", data: loadData(), online: false, profile: { role: "admin", legacy: true, storeId: "", name: "" } }), children: "Continuer hors connexion" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "btn ghost", onClick: () => void supabase.auth.signOut(), children: "Se d\xE9connecter" })
       ] });
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Inventory, { initial: st.data, online: st.online, email });
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Inventory, { initial: st.data, online: st.online, email, profile: st.profile });
   }
   function App() {
     const [session, setSession] = (0, import_react.useState)(void 0);
@@ -3021,7 +3304,7 @@ Envoyer vos donn\xE9es actuelles (${local.products.length} produits, ${local.sto
     }
     if (session === void 0) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Splash, { text: "Chargement\u2026" });
     if (!session) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Login, {});
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Boot, { email: session.user.email ?? "" }, session.user.id);
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Boot, { email: session.user.email ?? "", userId: session.user.id }, session.user.id);
   }
   var App_default = App;
 
